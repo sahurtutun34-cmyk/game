@@ -1,35 +1,41 @@
+
 name: Build APK
 
 on:
   workflow_dispatch:
   push:
-    paths:
-      - '**.zip'
-      - '.github/workflows/build-apk.yml'
 
 jobs:
   build:
     runs-on: ubuntu-22.04
 
     steps:
-      - name: Checkout
+      - name: Download repository
         uses: actions/checkout@v4
 
-      - name: Find and extract game
+      - name: Find and extract game ZIP
+        shell: bash
         run: |
-          ZIP=$(find . -maxdepth 2 -name "*.zip" -not -path "./.git/*" | head -n 1)
+          set -e
+          ZIP=$(find . -type f -iname "*.zip" -not -path "./.git/*" | head -n 1)
+
           if [ -z "$ZIP" ]; then
-            echo "ERROR: Upload GAME_SOURCE_FINAL.zip to repository root"
+            echo "ERROR: GAME_SOURCE_FINAL.zip not found"
             exit 1
           fi
-          mkdir game_source
+
+          mkdir -p game_source
           unzip -q "$ZIP" -d game_source
+
           PROJECT=$(find game_source -name project.godot -print -quit)
+
           if [ -z "$PROJECT" ]; then
-            echo "ERROR: project.godot not found"
+            echo "ERROR: project.godot not found in ZIP"
             exit 1
           fi
+
           echo "PROJECT_DIR=$(dirname "$PROJECT")" >> "$GITHUB_ENV"
+          echo "Found project: $PROJECT"
 
       - name: Install Java
         uses: actions/setup-java@v4
@@ -37,43 +43,46 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: ''
 
-      - name: Install SDK packages
+      - name: Install Android packages
         run: |
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
 
-      - name: Download Godot
+      - name: Download Godot 4.3
         run: |
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
           unzip -q Godot_v4.3-stable_linux.x86_64.zip
           chmod +x Godot_v4.3-stable_linux.x86_64
           sudo mv Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
 
-      - name: Install export templates
+      - name: Install Godot export templates
         run: |
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
           mkdir -p ~/.local/share/godot/export_templates/4.3.stable
           unzip -q Godot_v4.3-stable_export_templates.tpz -d /tmp/godot-templates
           cp -r /tmp/godot-templates/templates/* ~/.local/share/godot/export_templates/4.3.stable/
 
-      - name: Configure Android SDK
+      - name: Import Godot project
         run: |
-          mkdir -p ~/.config/godot
-          printf '[gd_resource]\n' > /tmp/empty
-          godot --version
+          godot --headless --editor --path "$PROJECT_DIR" --quit
 
-      - name: Import project
-        run: |
-          godot --headless --path "$PROJECT_DIR" --editor --quit
-
-      - name: Build APK
+      - name: Build Android APK
         run: |
           mkdir -p build
-          godot --headless --path "$PROJECT_DIR" --export-debug "Android" "$GITHUB_WORKSPACE/build/quiet-hour.apk"
+          godot --headless --path "$PROJECT_DIR" \
+            --export-debug "Android" \
+            "$GITHUB_WORKSPACE/build/quiet-hour.apk"
 
-      - name: Upload APK
+          test -s build/quiet-hour.apk
+
+      - name: Upload finished APK
         uses: actions/upload-artifact@v4
         with:
           name: quiet-hour-apk
